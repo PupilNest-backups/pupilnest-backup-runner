@@ -1,0 +1,61 @@
+name: Encrypted database backup
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+      timezone: Europe/London
+  workflow_dispatch:
+    inputs:
+      preflight_only:
+        description: Run runner and storage tests without live credentials
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.repository == vars.BACKUP_REPOSITORY && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (github.event_name == 'workflow_dispatch' || vars.BACKUP_SCHEDULE_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    environment: backup-production
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the matched PostgreSQL client major
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsS --proto '=https' --max-time 30 https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$RUNNER_TEMP/pgdg.asc"
+          fingerprint=$(gpg --batch --with-colons --show-keys "$RUNNER_TEMP/pgdg.asc" | awk -F: '$1=="pub" { ++keys; primary=1 } $1=="fpr" && primary { print $10; primary=0 } END { if (keys != 1) exit 1 }')
+          test "$fingerprint" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+          sudo install -m 0644 "$RUNNER_TEMP/pgdg.asc" /usr/share/keyrings/backup-pgdg.asc
+          echo 'deb [signed-by=/usr/share/keyrings/backup-pgdg.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/backup-pgdg.list >/dev/null
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends postgresql-client-17
+      - name: Verify runner and synthetic storage behavior
+        if: github.event_name == 'workflow_dispatch' && inputs.preflight_only
+        run: |
+          /usr/lib/postgresql/17/bin/pg_dump --version
+          node --test drive.test.mjs
+      - name: Create and verify encrypted backup
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.preflight_only)
+        id: backup
+        env:
+          BACKUP_DB_PASSWORD: ${{ secrets.BACKUP_DB_PASSWORD }}
+          BACKUP_DB_CA: ${{ secrets.BACKUP_DB_CA }}
+          BACKUP_GPG_PUBLIC_KEY: ${{ secrets.BACKUP_GPG_PUBLIC_KEY }}
+          BACKUP_GPG_FINGERPRINT: ${{ secrets.BACKUP_GPG_FINGERPRINT }}
+          BACKUP_DRIVE_FOLDER: ${{ secrets.BACKUP_DRIVE_FOLDER }}
+          BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
+          BACKUP_DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}
+          BACKUP_DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
+          BACKUP_PROFILE: ${{ secrets.BACKUP_PROFILE }}
+          BACKUP_PROFILE_SHA256: ${{ vars.BACKUP_PROFILE_SHA256 }}
+        run: node backup.mjs
