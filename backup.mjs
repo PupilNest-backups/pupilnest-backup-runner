@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
-import { openDrive, sha, maxBytes } from "./drive.mjs";
+import { openB2, sha, maxBytes } from "./b2.mjs";
 
 const need = (name) => {
   const value = process.env[name];
@@ -129,13 +129,12 @@ async function main() {
   }
   try {
     const day = dayInLondon();
-    const drive = await openDrive({ project: profile.project, owner: profile.owner, folderName: profile.folderName,
-      folder: need("BACKUP_DRIVE_FOLDER"), clientId: need("BACKUP_DRIVE_CLIENT_ID"),
-      clientSecret: need("BACKUP_DRIVE_CLIENT_SECRET"), refreshToken: need("BACKUP_DRIVE_REFRESH_TOKEN") });
+    const storage = await openB2({ bucketId: need("BACKUP_B2_BUCKET_ID"),
+      keyId: need("BACKUP_B2_KEY_ID"), key: need("BACKUP_B2_KEY") });
     const ca = join(directory, "supabase-ca.pem");
     await writeFile(ca, need("BACKUP_DB_CA"), { mode: 0o600 });
     phase = "backup, remote verification and retention";
-    await drive.backup(day, () => buildArchive(directory, {
+    await storage.backup(day, () => buildArchive(directory, {
       profile, fingerprint: need("BACKUP_GPG_FINGERPRINT"), key: need("BACKUP_GPG_PUBLIC_KEY"),
       db: {
         ...safeEnv, PGHOST: profile.host, PGPORT: "5432",
@@ -148,9 +147,11 @@ async function main() {
     await rm(directory, { recursive: true, force: true });
     console.log("Encrypted archive verified.");
   } catch (error) {
-    const category = /Drive.*(?:401|403)|authorization scope/.test(error?.message) ? "Drive authentication or permission"
-      : /free-space|size outside|archive bound/.test(error?.message) ? "storage or archive limit"
-      : /integrity|metadata mismatch/.test(error?.message) ? "archive verification" : "check workflow stage";
+    const category = /storage permission or usage limit/.test(error?.message) ? "storage authorization or usage cap"
+      : /storage limit|size limit|archive bound/.test(error?.message) ? "storage or archive limit"
+      : /archive integrity|verification marker/.test(error?.message) ? "archive verification"
+      : /prior unverified archive/.test(error?.message) ? "prior unverified archive requires review"
+      : "check workflow stage";
     console.error(`Stage B failed during ${phase} (${category}).`);
     process.exitCode = 1;
   } finally {
