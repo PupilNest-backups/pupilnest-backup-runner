@@ -43,7 +43,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.preflight_only
         run: |
           /usr/lib/postgresql/17/bin/pg_dump --version
-          node --test drive.test.mjs
+          node --test b2.test.mjs
       - name: Create and verify encrypted backup
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.preflight_only)
         id: backup
@@ -52,10 +52,9 @@ jobs:
           BACKUP_DB_CA: ${{ secrets.BACKUP_DB_CA }}
           BACKUP_GPG_PUBLIC_KEY: ${{ secrets.BACKUP_GPG_PUBLIC_KEY }}
           BACKUP_GPG_FINGERPRINT: ${{ secrets.BACKUP_GPG_FINGERPRINT }}
-          BACKUP_DRIVE_FOLDER: ${{ secrets.BACKUP_DRIVE_FOLDER }}
-          BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
-          BACKUP_DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}
-          BACKUP_DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
+          BACKUP_B2_BUCKET_ID: ${{ secrets.BACKUP_B2_BUCKET_ID }}
+          BACKUP_B2_KEY_ID: ${{ secrets.BACKUP_B2_KEY_ID }}
+          BACKUP_B2_KEY: ${{ secrets.BACKUP_B2_KEY }}
           BACKUP_PROFILE: ${{ secrets.BACKUP_PROFILE }}
           BACKUP_PROFILE_SHA256: ${{ vars.BACKUP_PROFILE_SHA256 }}
         run: node backup.mjs
